@@ -153,6 +153,33 @@ class ProjectContext:
         pfad = self.root / rel
         return pfad.read_text(encoding="utf-8") if pfad.is_file() else None
 
+    def read_head(self, rel: str) -> str | bytes | None:
+        """Inhalt von `rel` in git HEAD; None, wenn die Datei dort fehlt oder git nicht greift.
+        Textdateien kommen als str, Binärdateien (kein gültiges UTF-8, z. B. PNG oder Fixtures) als
+        bytes – sonst bricht der Vorher-Stand einer Session mit UnicodeDecodeError ab (HF-0023)."""
+        try:
+            r = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=self.root,
+                               capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        try:
+            return r.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return r.stdout
+
+    def git_changed(self) -> list[str]:
+        """Gegenüber HEAD geänderte und neue Dateien (ohne gitignorierte), relativ zum Repo."""
+        try:
+            r = subprocess.run(["git", "status", "--porcelain", "-uall", "--no-renames"],
+                               cwd=self.root, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if r.returncode != 0:
+            return []
+        return [zeile[3:].strip().strip('"') for zeile in r.stdout.splitlines() if len(zeile) > 3]
+
     def is_git_repo(self) -> bool:
         try:
             r = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=self.root,

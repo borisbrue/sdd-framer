@@ -82,7 +82,7 @@ class _TaskMemory:
     changed: list[str] = field(default_factory=list)
     # Ausgangsstand der vom Implementer geschriebenen Dateien; das Review sieht den Diff der
     # Task dagegen, auch wenn der letzte Versuch nichts geändert hat (SPEC-0066 FR-02).
-    baseline: dict[str, str | None] = field(default_factory=dict)
+    baseline: dict[str, str | bytes | None] = field(default_factory=dict)
     last_stage: str = ""
     last_review: Any = None
 
@@ -805,11 +805,22 @@ class PipelineSupervisor:
                                     f"{task.get('allowed_paths') if role == 'implementer' else task.get('test_file')}")
         return not abgelehnt
 
-    def _restore(self, vorher: dict[str, str | None] | None) -> None:
+    def _session_baseline(self, task: dict, session_files: list[str]) -> dict[str, str | bytes | None]:
+        """Stand vor dem Task für den Review-Diff einer Session (HF-0023): HEAD-Inhalt der in
+        dieser Session geänderten Dateien und aller gegenüber HEAD geänderten Dateien in den
+        erlaubten Pfaden – auch aus früheren, abgelehnten Versuchen derselben Task."""
+        pfade = set(session_files) | {
+            p for p in self.ctx.git_changed()
+            if self.policy.check("implementer", p, task).allowed}
+        return {p: self.ctx.read_head(p) for p in sorted(pfade)}
+
+    def _restore(self, vorher: dict[str, str | bytes | None] | None) -> None:
         for pfad, inhalt in (vorher or {}).items():
             ziel = self.config.root / pfad
             if inhalt is None:
                 ziel.unlink(missing_ok=True)
+            elif isinstance(inhalt, bytes):  # Binärdatei aus dem Vorher-Stand (HF-0023)
+                ziel.write_bytes(inhalt)
             else:
                 ziel.write_text(inhalt, encoding="utf-8")
 
@@ -878,8 +889,9 @@ class PipelineSupervisor:
                                         f"erlaubt: {task.get('allowed_paths')}")
             else:
                 geaendert = session_files
-                vorher = {} if self._check_session("implementer", task, session_files,
-                                                   ergebnis.call_id, mem) else None
+                vorher = (self._session_baseline(task, session_files)
+                          if self._check_session("implementer", task, session_files,
+                                                 ergebnis.call_id, mem) else None)
             if vorher is None:
                 outcome = "gate_failed"
             else:
@@ -926,10 +938,21 @@ class PipelineSupervisor:
             mem.feedback.append(f"GREEN-Gate: {mem.test_output[:500]}")
         return gruen, {"gate": "green", "passed": gruen}
 
-    def _diff(self, vorher: dict[str, str | None]) -> str:
+    def _diff(self, vorher: dict[str, str | bytes | None]) -> str:
         teile = []
         for pfad, alt in vorher.items():
-            neu = self.ctx.read(pfad) or ""
+            ziel = self.config.root / pfad
+            roh = ziel.read_bytes() if ziel.is_file() else b""
+            try:
+                neu = roh.decode("utf-8")
+            except UnicodeDecodeError:
+                neu = None
+            if isinstance(alt, bytes) or neu is None:  # Binärdatei: kein Textdiff (HF-0023)
+                alt_roh = alt if isinstance(alt, bytes) else (alt or "").encode("utf-8")
+                if alt_roh != roh:
+                    teile.append(f"Binary files a/{pfad} and b/{pfad} differ "
+                                 f"({len(alt_roh)} -> {len(roh)} bytes)\n")
+                continue
             teile.extend(difflib.unified_diff((alt or "").splitlines(keepends=True),
                                               neu.splitlines(keepends=True),
                                               fromfile=f"a/{pfad}", tofile=f"b/{pfad}"))
