@@ -115,3 +115,5 @@
 2026-10-18T19:28:45Z  hotfix.finalize  HF-0020  commit=6a874c8a074e73d555ebb380312dbe3ea2748dc8
 2026-11-10T20:47:59Z  hotfix.start  HF-0021  'claude-cli: --no-session-persistence, damit LLM-Aufrufe keine Session-Transcripts in ~/.claude/projects hinterlassen'
 2026-11-10T20:58:28Z  hotfix.finalize  HF-0021  commit=a7678eee57a998f4d485cff903d8fe00027e8b9e
+2026-12-01T15:21:07Z  hotfix.start  HF-0023  'Session implementer: reviewer gets no diff (baseline from git HEAD), and the baseline crashes with UnicodeDecodeError on binary files (PNG, fixtures)'
+2026-12-01T15:33:38Z  hotfix.finalize  HF-0023  commit=440fd52c41c69c0af9389922ac5825c29026e986
